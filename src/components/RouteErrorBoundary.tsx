@@ -52,12 +52,13 @@ function RouteErrorBoundaryView({ error }: { error: RouteError }) {
   }, [error])
 
   if (isRouteErrorResponse(error)) {
+    const is404 = error.status === 404
     return (
       <ErrorFallback
-        title={`${error.status} ${error.statusText}`}
-        message="Sorry, an error occurred while loading this page."
+        title={is404 ? "Page Not Found" : `${error.status} ${error.statusText}`}
+        message={is404 ? "The page you are looking for doesn't exist or has been moved." : "Sorry, an error occurred while loading this page."}
         error={error.data ? { message: JSON.stringify(error.data, null, 2) } : error}
-        statusMessage="Navigation error detected"
+        statusMessage={is404 ? "404 Not Found" : "Navigation error detected"}
       />
     )
   }

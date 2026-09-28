@@ -1,7 +1,7 @@
 {
   "name": "yaygara",
   "private": true,
-  "version": "1.4.6",
+  "version": "1.4.7",
   "license": "GPLv3",
   "type": "module",
   "scripts": {

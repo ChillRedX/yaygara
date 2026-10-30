@@ -3,6 +3,9 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import type { Deck, Team, Word } from '@/types';
 import { soundManager } from '@/lib/sound';
+import { shuffle } from '@/lib/utils';
+import { track } from '@/lib/analytics';
+import { sendTelemetry } from '@/lib/telemetry';
 export type Language = 'en' | 'tr';
 export type GameStatus = 'setup' | 'get-ready' | 'playing' | 'turn-summary' | 'game-over';
 export type SetupStep = 'teams' | 'customize' | 'deck' | 'word-count';
@@ -16,6 +19,44 @@ export const TEAM_COLORS = [
   '#fbb712', // Yellow
 ];
 const DEFAULT_TURN_DURATION = 45;
+// Analytics props shared by game events; team names are never sent (players may use real names)
+export const gameEventProps = (state: Pick<GameState, 'language' | 'selectedDeck' | 'customDeck' | 'teams' | 'words' | 'turnDuration'>) => {
+  const isCustom = !!state.selectedDeck && state.selectedDeck.id === state.customDeck?.id;
+  return {
+    language: state.language,
+    deck_id: isCustom ? 'custom' : state.selectedDeck?.id ?? 'unknown',
+    deck_difficulty: state.selectedDeck?.difficulty ?? 'unknown',
+    custom_deck: isCustom,
+    team_count: state.teams.length,
+    word_count: state.words.length,
+    turn_duration: state.turnDuration,
+  };
+};
+// True for pairs like "Deli Deliler" or "Ghostly Ghosts": noun starts with the whole adjective or shares its first 5 letters
+export const isSameRoot = (adjective: string, noun: string) => {
+  const a = adjective.toLocaleLowerCase('tr');
+  const n = noun.toLocaleLowerCase('tr');
+  let i = 0;
+  while (i < a.length && a[i] === n[i]) i++;
+  return i === a.length || i >= 5;
+};
+const randomTeamName = (nameParts: { adjectives: string[], nouns: string[] }, usedNames: Set<string>) => {
+  const pick = (list: string[]) => list[Math.floor(Math.random() * list.length)];
+  let name = '';
+  for (let attempts = 0; attempts < 50; attempts++) {
+    const adj = pick(nameParts.adjectives);
+    const noun = pick(nameParts.nouns);
+    name = `${adj} ${noun}`;
+    if (!usedNames.has(name) && !isSameRoot(adj, noun)) break;
+  }
+  return name;
+};
+// 1-based position of the winning team in the team list, or 'tie'
+const winnerTeam = (teams: Team[]): number | 'tie' => {
+  const best = Math.max(...teams.map((t) => t.score));
+  const winners = teams.filter((t) => t.score === best);
+  return winners.length === 1 ? teams.indexOf(winners[0]) + 1 : 'tie';
+};
 interface GameState {
   language: Language;
   teams: Team[];
@@ -111,12 +152,7 @@ export const useGameStore = create<GameState>()(
         set((state) => {
           const usedNames = new Set<string>();
           state.teams = Array.from({ length: count }, (_, i) => {
-            let name = '';
-            do {
-              const adj = nameParts.adjectives[Math.floor(Math.random() * nameParts.adjectives.length)];
-              const noun = nameParts.nouns[Math.floor(Math.random() * nameParts.nouns.length)];
-              name = `${adj} ${noun}`;
-            } while (usedNames.has(name));
+            const name = randomTeamName(nameParts, usedNames);
             usedNames.add(name);
             return {
               id: i,
@@ -146,15 +182,7 @@ export const useGameStore = create<GameState>()(
           const teamToUpdate = state.teams.find((t) => t.id === teamId);
           if (teamToUpdate) {
             const usedNames = new Set(state.teams.filter(t => t.id !== teamId).map((t) => t.name));
-            let newName = '';
-            let attempts = 0;
-            do {
-              const adj = nameParts.adjectives[Math.floor(Math.random() * nameParts.adjectives.length)];
-              const noun = nameParts.nouns[Math.floor(Math.random() * nameParts.nouns.length)];
-              newName = `${adj} ${noun}`;
-              attempts++;
-            } while (usedNames.has(newName) && attempts < 50);
-            teamToUpdate.name = newName;
+            teamToUpdate.name = randomTeamName(nameParts, usedNames);
             teamToUpdate.isNameCustomized = true;
             soundManager.playPop();
           }
@@ -170,11 +198,10 @@ export const useGameStore = create<GameState>()(
       startGame: (words) => {
         set((state) => {
           const count = state.selectedWordCount ?? words.length;
-          const shuffledWords = [...words].sort(() => Math.random() - 0.5);
-          const gameWords = shuffledWords.slice(0, count);
+          const gameWords = shuffle(words).slice(0, count);
           state.gameStatus = 'get-ready';
           state.words = gameWords;
-          state.unseenWords = [...gameWords].sort(() => Math.random() - 0.5);
+          state.unseenWords = shuffle(gameWords);
           state.guessedWordsThisRound = [];
           state.currentTeamIndex = 0;
           state.round = 1;
@@ -194,6 +221,7 @@ export const useGameStore = create<GameState>()(
             state.playedDeckProgress[state.selectedDeck.id] = Math.max(currentProgress || 0, 1) as 1 | 2 | 3 | 4;
           }
         });
+        track('game_start', gameEventProps(get()));
       },
       startTurn: () => {
         set((state) => {
@@ -228,6 +256,7 @@ export const useGameStore = create<GameState>()(
         });
       },
       proceedToNextTurn: () => {
+        const wasOver = get().gameStatus === 'game-over';
         set((state) => {
           const { teams, round, unseenWords, words, currentTeamIndex } = state;
           const nextTeamIndex = (currentTeamIndex + 1) % teams.length;
@@ -253,7 +282,7 @@ export const useGameStore = create<GameState>()(
               state.playedDeckProgress[state.selectedDeck.id] = Math.max(currentProgress || 0, state.round) as 1 | 2 | 3 | 4;
             }
             state.guessedWordsThisRound = [];
-            state.unseenWords = [...words].sort(() => Math.random() - 0.5);
+            state.unseenWords = shuffle(words);
             state.gameStatus = 'get-ready';
           } else {
             state.currentTeamIndex = nextTeamIndex;
@@ -261,6 +290,15 @@ export const useGameStore = create<GameState>()(
           }
           state.isPaused = false;
         });
+        const state = get();
+        if (!wasOver && state.gameStatus === 'game-over') {
+          sendTelemetry(state);
+          track('game_complete', {
+            ...gameEventProps(state),
+            winner_team: winnerTeam(state.teams),
+            duration_min: Math.max(1, Math.round((state.gameEndTime! - state.gameStartTime!) / 60000)),
+          });
+        }
       },
       handleCorrect: () => {
         set((state) => {
@@ -308,6 +346,7 @@ export const useGameStore = create<GameState>()(
       },
       undoLastAction: () => {
         set((state) => {
+          if (!state.lastGuessedWord && !state.lastPassedWord) return;
           if (state.lastGuessedWord) {
             const team = state.teams[state.currentTeamIndex];
             team.score -= state.lastGuessedWord.difficulty;

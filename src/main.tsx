@@ -82,6 +82,9 @@ if (isTelemetryEnabled()) {
   console.log(`%c📡 Telemetry: ENABLED\n🔗 Target: ${getTelemetryUrl()}`, 'color: #0ea5e9; font-weight: bold; font-size: 12px;');
 }
 
+import { track } from '@/lib/analytics';
+window.addEventListener('appinstalled', () => track('pwa_install'));
+
 const router = createBrowserRouter([
   {
     path: "/",
@@ -125,7 +128,6 @@ const router = createBrowserRouter([
   },
 ], {
   future: {
-    v7_startTransition: true,
     v7_relativeSplatPath: true,
   },
 });
@@ -139,6 +141,7 @@ createRoot(document.getElementById('root')!).render(
         <LazyMotion features={domAnimation}>
           <RouterProvider
             router={router}
+            future={{ v7_startTransition: true }}
           />
         </LazyMotion>
       </ThemeManager>

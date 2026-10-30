@@ -2,7 +2,8 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { m, AnimatePresence } from 'framer-motion';
 import { Check, X, Undo2, LogOut } from 'lucide-react';
-import { useGameStore } from '@/stores/useGameStore';
+import { useGameStore, gameEventProps } from '@/stores/useGameStore';
+import { track } from '@/lib/analytics';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import { WordCard } from '@/components/WordCard';
@@ -119,6 +120,8 @@ const PlayingScreen = () => {
   const { language, getLocalizedPath } = useTranslations();
 
   const handleConfirmEndGame = () => {
+    const state = useGameStore.getState();
+    track('game_abandon', { ...gameEventProps(state), round: state.round });
     resetGame();
     navigate(`/${language}`);
   };

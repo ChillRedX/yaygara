@@ -6,7 +6,7 @@
 
 [![Maintainability](https://qlty.sh/gh/mertskaplan/projects/yaygara/maintainability.svg)](https://qlty.sh/gh/mertskaplan/projects/yaygara) [![CodeFactor](https://www.codefactor.io/repository/github/mertskaplan/yaygara/badge)](https://www.codefactor.io/repository/github/mertskaplan/yaygara)
 </div>
-  
+
 # Yaygara - Fun party game based on narration and guessing
 
 Yaygara is a vibrant, mobile-first, and offline-ready party game based on narration and guessing. It brings people together for fast-paced fun, blending the best elements of classic games like Taboo and Charades.
@@ -21,8 +21,8 @@ It can be used directly through a browser or as an APK file on Android devices.
 ## 📱 Screenshots
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/mertskaplan/yaygara/main/public/promotional-image-1.png" width="45%" />
-  <img src="https://raw.githubusercontent.com/mertskaplan/yaygara/main/public/promotional-image-2.png" width="45%" />
+<img src="https://raw.githubusercontent.com/mertskaplan/yaygara/main/public/promotional-image-1.png" width="45%" />
+<img src="https://raw.githubusercontent.com/mertskaplan/yaygara/main/public/promotional-image-2.png" width="45%" />
 </div>
 
 ## ✨ Key Features
@@ -73,6 +73,7 @@ services:
 ```
 
 Then run:
+
 ```bash
 docker-compose up -d
 ```
@@ -80,17 +81,18 @@ docker-compose up -d
 ### 💻 Local Development
 
 1. **Clone the repository:**
+
    ```bash
    git clone https://github.com/mertskaplan/yaygara.git
    cd yaygara
    ```
-
 2. **Install dependencies:**
+
    ```bash
    bun install
    ```
-
 3. **Start the development server:**
+
    ```bash
    bun run dev
    ```
@@ -100,12 +102,13 @@ docker-compose up -d
 Yaygara includes an optional telemetry system to help improve game balance and deck quality.
 
 - **Disabled by Default:** Telemetry is completely inactive unless explicitly enabled.
-- **User Consent:** When enabled, game data is only submitted at the end of the game if the user explicitly chooses to share it.
-- **Anonymous Data:** Only game-related data (such as played deck, game duration, and team scores) is collected.
+- **Automatic:** When enabled, game data is sent automatically at the end of every completed game, without asking the players. The About dialog tells players that this server collects telemetry.
+- **Anonymous Data:** Only game-related data (such as played deck, game duration, number of passes, and team scores) is collected. Team names or any other personal data are never sent, and the data is not linked to personal data.
 
 To use telemetry, you must also set up the [Yaygara Telemetry](https://github.com/mertskaplan/yaygara-telemetry) software.
 
 ### Docker Configuration
+
 Add these environment variables to your `docker-compose.yml` file:
 
 ```yaml
@@ -115,13 +118,41 @@ Add these environment variables to your `docker-compose.yml` file:
 ```
 
 ### Local Development
+
 Run the project with the environment variables:
 
 ```bash
 VITE_TELEMETRY_ENABLED=true VITE_TELEMETRY_URL=https://lab.mertskaplan.com/yaygara-telemetry/api bun run dev
 ```
 
-> You can visit *[lab.mertskaplan.com/yaygara-telemetry/](https://lab.mertskaplan.com/yaygara-telemetry/)* (or *[test mode](https://lab.mertskaplan.com/yaygara-telemetry?test)*) to see the telemetry data for the main Yaygara repository. The API address will not accept data from your server. Therefore, you need to set up your own telemetry service and configure the address accordingly.
+> You can visit [*lab.mertskaplan.com/yaygara-telemetry/*](https://lab.mertskaplan.com/yaygara-telemetry/) (or [*test mode*](https://lab.mertskaplan.com/yaygara-telemetry?test)) to see the telemetry data for the main Yaygara repository. The API address will not accept data from your server. Therefore, you need to set up your own telemetry service and configure the address accordingly.
+
+## 📈 Custom Header Script & Analytics
+
+You can inject any script (e.g. an analytics/visitor counter snippet) into the `<head>` of every page with the `HEADER_JS` environment variable. It is empty by default.
+
+```yaml
+    environment:
+      - 'HEADER_JS=<script defer src="https://example.com/script.js" data-website-id="your-id"></script>'
+```
+
+### Analytics Events
+
+If [Umami](https://umami.is), Google Analytics (`gtag`) or Yandex Metrica is loaded through `HEADER_JS`, Yaygara sends the following events to **every** tool found on the page. Nothing is sent if none is loaded. For Yandex Metrica, also set `YM_COUNTER_ID` to your counter number (events are sent as goals with `reachGoal`).
+
+| Event | When | Properties |
+|---|---|---|
+| `game_start` | A game starts | `language`, `deck_id`, `deck_difficulty`, `custom_deck`, `team_count`, `word_count`, `turn_duration` |
+| `game_complete` | A game ends after round 3 | same as `game_start` + `winner_team` (1-based team position, or `tie`), `duration_min` |
+| `game_abandon` | A game is quit mid-way | same as `game_start` + `round` |
+| `pwa_install` | The app is installed | – |
+
+AI-generated custom decks are reported with `deck_id` as `custom`. Team names are never sent.
+
+```yaml
+    environment:
+      - YM_COUNTER_ID=12345678
+```
 
 ## 📂 Project Structure
 
@@ -150,13 +181,14 @@ VITE_TELEMETRY_ENABLED=true VITE_TELEMETRY_URL=https://lab.mertskaplan.com/yayga
 │   ├── 📁 pages
 │   ├── 📁 stores
 │   ├── 📁 types
-├── 📁 worker
 ```
 
 ## 🃏 Adding New Decks
 
 To add a new word deck to the game:
+
 1. Create a JSON file in `public/decks/` following this structure:
+
    ```json
    {
      "id": "my-cool-deck.en",
@@ -172,10 +204,10 @@ To add a new word deck to the game:
 
 ## 📄 License
 
-Yaygara is free software, and its source code is licensed under the **[GNU General Public License v3.0 (GPLv3)](https://github.com/mertskaplan/yaygara/blob/main/LICENSE)**, while its game content and assets are licensed under **[Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/)**.
+Yaygara is free software, and its source code is licensed under the [**GNU General Public License v3.0 (GPLv3)**](https://github.com/mertskaplan/yaygara/blob/main/LICENSE), while its game content and assets are licensed under [**Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**](https://creativecommons.org/licenses/by-sa/4.0/).
 
 Built with ❤️ by [Mert S. Kaplan](https://mertskaplan.com).
 
 ## ☕ Support
 
-Free software projects like Yaygara have infrastructure and sustainability costs. To ensure similar projects can be developed ad-free and available to everyone, you can provide support via **[Kreosus](https://kreosus.com/mertskaplan)**.
+Free software projects like Yaygara have infrastructure and sustainability costs. To ensure similar projects can be developed ad-free and available to everyone, you can provide support via [**Kreosus**](https://kreosus.com/mertskaplan).

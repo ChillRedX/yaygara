@@ -12,6 +12,7 @@ import { Logo } from '@/components/Logo';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { AboutModal } from '@/components/AboutModal';
 import { Info } from 'lucide-react';
+
 const LanguageSelector = () => {
   const language = useGameStore(useShallow((state) => state.language));
   const navigate = useNavigate();
@@ -20,10 +21,8 @@ const LanguageSelector = () => {
   const selectLang = (lang: Language) => {
     if (lang === language) return;
 
-    // Map current path to target language path
-    // e.g. /en/setup -> /tr/kurulum
     const parts = pathname.split('/').filter(Boolean);
-    const currentPage = parts[1] || ''; // 'setup', 'kurulum', etc.
+    const currentPage = parts[1] || '';
 
     const SLUG_MAP: Record<string, Record<Language, string>> = {
       'setup': { en: 'setup', tr: 'kurulum' },
@@ -61,14 +60,28 @@ const LanguageSelector = () => {
 export function HomePage() {
   const navigate = useNavigate();
   const resetSetup = useGameStore((state) => state.resetSetup);
+  const hasSavedGame = useGameStore((state) => state.hasSavedGame());
+  const resumeSavedGame = useGameStore((state) => state.resumeSavedGame);
+  const teams = useGameStore((state) => state.teams);
+  const lastSavedTeams = useGameStore((state) => state.lastSavedTeams);
+  const round = useGameStore((state) => state.round);
   const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const { t, getLocalizedPath } = useTranslations();
+
+  const activeTeams = teams.length > 0 ? teams : lastSavedTeams;
+  const scoreSummary = activeTeams.map((team) => `${team.name}: ${team.score}`).join(' • ');
 
   const handleStartGame = () => {
     resetSetup();
     navigate(getLocalizedPath('setup'));
   };
+
+  const handleResumePreviousGame = () => {
+    resumeSavedGame();
+    navigate(getLocalizedPath('play'));
+  };
+
   return (
     <div className="flex flex-col items-center justify-center h-screen-dvh bg-transparent p-6 text-center overflow-hidden relative">
       <ThemeToggle className="!fixed !top-4 !right-4 z-50 shadow-lg" />
@@ -111,12 +124,29 @@ export function HomePage() {
           className="w-full space-y-6"
         >
           <LanguageSelector />
-          <Button
-            onClick={handleStartGame}
-            className="w-full text-xl font-bold h-16 bg-sky-500 hover:bg-sky-600 text-white rounded-2xl shadow-lg transition-transform duration-200 hover:scale-105 active:scale-95"
-          >
-            {t('home.startGame')}
-          </Button>
+          <div className="space-y-3">
+            {hasSavedGame && (
+              <div className="space-y-1">
+                <Button
+                  onClick={handleResumePreviousGame}
+                  className="w-full text-xl font-bold h-16 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl shadow-lg transition-transform duration-200 hover:scale-105 active:scale-95"
+                >
+                  {`Resume Previous Game (Round ${round})`}
+                </Button>
+                {scoreSummary && (
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                    {scoreSummary}
+                  </p>
+                )}
+              </div>
+            )}
+            <Button
+              onClick={handleStartGame}
+              className="w-full text-xl font-bold h-16 bg-sky-500 hover:bg-sky-600 text-white rounded-2xl shadow-lg transition-transform duration-200 hover:scale-105 active:scale-95"
+            >
+              {t('home.startGame')}
+            </Button>
+          </div>
           <Button
             variant="link"
             className="text-slate-500 dark:text-slate-400 text-base font-semibold"

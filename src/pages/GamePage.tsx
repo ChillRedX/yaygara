@@ -2,30 +2,29 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { m, AnimatePresence } from 'framer-motion';
 import { Check, X, Undo2, LogOut } from 'lucide-react';
-import { useGameStore, gameEventProps } from '@/stores/useGameStore';
-import { track } from '@/lib/analytics';
+import { useGameStore } from '@/stores/useGameStore';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import { WordCard } from '@/components/WordCard';
 import { TimerCircle } from '@/components/TimerCircle';
 import { useTranslations } from '@/hooks/useTranslations';
 import { TurnSummaryScreen } from '@/components/TurnSummaryScreen';
-import { EndGameModal } from '@/components/EndGameModal';
 import { VisibilityPauseModal } from '@/components/VisibilityPauseModal';
 import { hexToHsl } from '@/lib/utils';
+
 const GetReadyScreen = () => {
   const teams = useGameStore(useShallow((state) => state.teams));
   const currentTeamIndex = useGameStore(useShallow((state) => state.currentTeamIndex));
   const round = useGameStore(useShallow((state) => state.round));
   const startTurn = useGameStore(useShallow((state) => state.startTurn));
-  const [initialRound] = useState(round);
-  const [initialTeam] = useState(teams[currentTeamIndex]);
 
   const { t } = useTranslations();
   const roundTitles = [t('game.round1'), t('game.round2'), t('game.round3')];
   const roundDescriptions = [t('game.round1Description'), t('game.round2Description'), t('game.round3Description')];
 
-  if (!initialTeam) return null;
+  const activeTeam = teams[currentTeamIndex];
+  if (!activeTeam) return null;
+
   return (
     <m.div
       initial={{ opacity: 0, scale: 0.8 }}
@@ -33,26 +32,27 @@ const GetReadyScreen = () => {
       exit={{ opacity: 0, scale: 0.8 }}
       className="flex flex-col items-center justify-center text-center p-8 bg-card rounded-3xl shadow-xl w-full max-w-md"
     >
-      <h1 className="text-4xl font-extrabold font-display drop-shadow-lg text-balance" style={{ color: initialTeam.color }}>
-        {t('game.getReadyTitle', { teamName: initialTeam.name })}
+      <h1 className="text-4xl font-extrabold font-display drop-shadow-lg text-balance" style={{ color: activeTeam.color }}>
+        {t('game.getReadyTitle', { teamName: activeTeam.name })}
       </h1>
-      <p className="text-2xl font-bold text-slate-700 dark:text-slate-100 mt-4 drop-shadow-md text-balance">{roundTitles[initialRound - 1]}</p>
-      <p className="text-lg text-slate-500 dark:text-slate-400 mt-2 max-w-xs text-balance">{roundDescriptions[initialRound - 1]}</p>
+      <p className="text-2xl font-bold text-slate-700 dark:text-slate-100 mt-4 drop-shadow-md text-balance">{roundTitles[round - 1]}</p>
+      <p className="text-lg text-slate-500 dark:text-slate-400 mt-2 max-w-xs text-balance">{roundDescriptions[round - 1]}</p>
       <Button
         onClick={startTurn}
         className="mt-12 h-20 w-full text-3xl font-bold text-white rounded-2xl shadow-xl transition-transform hover:scale-105 active:scale-95"
-        style={{ backgroundColor: initialTeam.color }}
+        style={{ backgroundColor: activeTeam.color }}
       >
         {t('game.start')}
       </Button>
     </m.div>
   );
 };
+
 const PlayingScreen = () => {
   const {
     currentWord, timeLeft, handleCorrect, handlePass, tick,
     lastGuessedWord, lastPassedWord, undoLastAction, endTurn,
-    resetGame, turnDuration, gameStatus, unseenWords,
+    pauseAndSaveGame, turnDuration, gameStatus, unseenWords,
     isPaused, setIsPaused, theme, teams, currentTeamIndex
   } = useGameStore(useShallow((state) => ({
     currentWord: state.currentWord,
@@ -64,7 +64,7 @@ const PlayingScreen = () => {
     lastPassedWord: state.lastPassedWord,
     undoLastAction: state.undoLastAction,
     endTurn: state.endTurn,
-    resetGame: state.resetGame,
+    pauseAndSaveGame: state.pauseAndSaveGame,
     turnDuration: state.turnDuration,
     gameStatus: state.gameStatus,
     unseenWords: state.unseenWords,
@@ -75,13 +75,13 @@ const PlayingScreen = () => {
     currentTeamIndex: state.currentTeamIndex,
   })));
 
-  const { t } = useTranslations();
+  const { t, language } = useTranslations();
   const navigate = useNavigate();
-  const [isEndGameModalOpen, setIsEndGameModalOpen] = useState(false);
   const [isActionLocked, setIsActionLocked] = useState(false);
+
   useEffect(() => {
     let timer: ReturnType<typeof setInterval>;
-    if (gameStatus === 'playing' && !isEndGameModalOpen && !isPaused) {
+    if (gameStatus === 'playing' && !isPaused) {
       timer = setInterval(() => {
         tick();
       }, 1000);
@@ -89,11 +89,11 @@ const PlayingScreen = () => {
     return () => {
       if (timer) clearInterval(timer);
     };
-  }, [tick, gameStatus, isEndGameModalOpen, isPaused]);
+  }, [tick, gameStatus, isPaused]);
 
   useEffect(() => {
     const handlePause = () => {
-      if (gameStatus === 'playing' && !isEndGameModalOpen) {
+      if (gameStatus === 'playing') {
         setIsPaused('visibility');
       }
     };
@@ -111,18 +111,16 @@ const PlayingScreen = () => {
       window.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handlePause);
     };
-  }, [gameStatus, isEndGameModalOpen, setIsPaused]);
+  }, [gameStatus, setIsPaused]);
+
   useEffect(() => {
     if (timeLeft <= 0 && gameStatus === 'playing') {
       endTurn();
     }
   }, [timeLeft, endTurn, gameStatus]);
-  const { language, getLocalizedPath } = useTranslations();
 
-  const handleConfirmEndGame = () => {
-    const state = useGameStore.getState();
-    track('game_abandon', { ...gameEventProps(state), round: state.round });
-    resetGame();
+  const handlePauseAndExitToHome = () => {
+    pauseAndSaveGame();
     navigate(`/${language}`);
   };
 
@@ -139,10 +137,8 @@ const PlayingScreen = () => {
   };
 
   const handleTimerClick = () => {
-    if (!isActionLocked && !isEndGameModalOpen && !isPaused && currentWord && unseenWords.length > 0) {
-      // Skip current word
+    if (!isActionLocked && !isPaused && currentWord && unseenWords.length > 0) {
       handleActionClick('pass');
-      // Pause the game (this opens the modal)
       setIsPaused('manual');
     }
   };
@@ -165,9 +161,9 @@ const PlayingScreen = () => {
       <Button
         variant="ghost"
         size="icon"
-        onClick={() => setIsEndGameModalOpen(true)}
+        onClick={handlePauseAndExitToHome}
         className="absolute top-0 right-0 h-12 w-12 rounded-full text-slate-800 dark:text-white/80 hover:bg-black/10 dark:hover:bg-white/10"
-        aria-label="End Game"
+        aria-label="Pause and Save Game"
       >
         <LogOut className="w-6 h-6" />
       </Button>
@@ -176,7 +172,7 @@ const PlayingScreen = () => {
         duration={turnDuration}
         color={currentTeam.color}
         className="w-32 h-32"
-        isPaused={isEndGameModalOpen || !!isPaused}
+        isPaused={!!isPaused}
         onClick={handleTimerClick}
       />
       <div className="flex-grow flex items-center justify-center w-full my-6">
@@ -194,7 +190,7 @@ const PlayingScreen = () => {
       <div className="relative grid grid-cols-2 gap-4 w-full">
         <Button
           onClick={() => handleActionClick('pass')}
-          disabled={!currentWord || isActionLocked || unseenWords.length === 0 || isEndGameModalOpen || !!isPaused}
+          disabled={!currentWord || isActionLocked || unseenWords.length === 0 || !!isPaused}
           className="h-24 bg-yellow-500 hover:bg-yellow-600 text-white rounded-3xl shadow-lg text-3xl font-bold"
         >
           <X className="w-12 h-12" />
@@ -202,7 +198,7 @@ const PlayingScreen = () => {
         <div className="absolute inset-0 flex justify-center items-center pointer-events-none">
           <Button
             onClick={undoLastAction}
-            disabled={(!lastGuessedWord && !lastPassedWord) || isEndGameModalOpen || !!isPaused}
+            disabled={(!lastGuessedWord && !lastPassedWord) || !!isPaused}
             variant="outline"
             className="h-14 w-14 rounded-full border-0 disabled:hidden z-20 pointer-events-auto shadow-md"
             style={undoBgStyle}
@@ -213,17 +209,12 @@ const PlayingScreen = () => {
         </div>
         <Button
           onClick={() => handleActionClick('correct')}
-          disabled={!currentWord || isActionLocked || isEndGameModalOpen || !!isPaused}
+          disabled={!currentWord || isActionLocked || !!isPaused}
           className="h-24 bg-green-500 hover:bg-green-600 text-white rounded-3xl shadow-lg text-3xl font-bold"
         >
           <Check className="w-12 h-12" />
         </Button>
       </div>
-      <EndGameModal
-        isOpen={isEndGameModalOpen}
-        onClose={() => setIsEndGameModalOpen(false)}
-        onConfirm={handleConfirmEndGame}
-      />
       <VisibilityPauseModal
         isOpen={!!isPaused}
         pauseReason={isPaused}
@@ -232,18 +223,22 @@ const PlayingScreen = () => {
     </div>
   );
 };
+
 export function GamePage() {
   const gameStatus = useGameStore(useShallow((state) => state.gameStatus));
   const teams = useGameStore(useShallow((state) => state.teams));
   const currentTeamIndex = useGameStore(useShallow((state) => state.currentTeamIndex));
   const navigate = useNavigate();
-  const { language, getLocalizedPath } = useTranslations();
+  const { getLocalizedPath } = useTranslations();
+
   useEffect(() => {
     if (gameStatus === 'game-over') {
       navigate(getLocalizedPath('score'));
     }
   }, [gameStatus, navigate, getLocalizedPath]);
+
   const theme = useGameStore((state) => state.theme);
+
   const dynamicBgStyle = useMemo(() => {
     if ((gameStatus === 'get-ready' || gameStatus === 'playing') && teams.length > 0 && teams[currentTeamIndex]) {
       const currentTeamColor = teams[currentTeamIndex].color;
@@ -252,6 +247,7 @@ export function GamePage() {
     }
     return {};
   }, [gameStatus, teams, currentTeamIndex, theme]);
+
   return (
     <div
       className="flex flex-col items-center justify-center h-screen-dvh bg-transparent p-6 transition-colors duration-300 overflow-hidden"

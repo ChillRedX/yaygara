@@ -6,10 +6,12 @@ import { soundManager } from '@/lib/sound';
 import { shuffle } from '@/lib/utils';
 import { track } from '@/lib/analytics';
 import { sendTelemetry } from '@/lib/telemetry';
+
 export type Language = 'en' | 'tr';
 export type GameStatus = 'setup' | 'get-ready' | 'playing' | 'turn-summary' | 'game-over';
 export type SetupStep = 'teams' | 'customize' | 'deck' | 'word-count';
 export type TurnEndReason = 'time-up' | 'words-exhausted' | null;
+
 export const TEAM_COLORS = [
   '#0189d0', // Blue
   '#cc004c', // Red
@@ -18,7 +20,9 @@ export const TEAM_COLORS = [
   '#07b24a', // Green
   '#fbb712', // Yellow
 ];
+
 const DEFAULT_TURN_DURATION = 45;
+
 // Analytics props shared by game events; team names are never sent (players may use real names)
 export const gameEventProps = (state: Pick<GameState, 'language' | 'selectedDeck' | 'customDeck' | 'teams' | 'words' | 'turnDuration'>) => {
   const isCustom = !!state.selectedDeck && state.selectedDeck.id === state.customDeck?.id;
@@ -32,6 +36,7 @@ export const gameEventProps = (state: Pick<GameState, 'language' | 'selectedDeck
     turn_duration: state.turnDuration,
   };
 };
+
 // True for pairs like "Deli Deliler" or "Ghostly Ghosts": noun starts with the whole adjective or shares its first 5 letters
 export const isSameRoot = (adjective: string, noun: string) => {
   const a = adjective.toLocaleLowerCase('tr');
@@ -40,6 +45,7 @@ export const isSameRoot = (adjective: string, noun: string) => {
   while (i < a.length && a[i] === n[i]) i++;
   return i === a.length || i >= 5;
 };
+
 const randomTeamName = (nameParts: { adjectives: string[], nouns: string[] }, usedNames: Set<string>) => {
   const pick = (list: string[]) => list[Math.floor(Math.random() * list.length)];
   let name = '';
@@ -51,15 +57,24 @@ const randomTeamName = (nameParts: { adjectives: string[], nouns: string[] }, us
   }
   return name;
 };
+
 // 1-based position of the winning team in the team list, or 'tie'
 const winnerTeam = (teams: Team[]): number | 'tie' => {
   const best = Math.max(...teams.map((t) => t.score));
   const winners = teams.filter((t) => t.score === best);
   return winners.length === 1 ? teams.indexOf(winners[0]) + 1 : 'tie';
 };
+
+const cloneTeams = (teams: Team[]): Team[] =>
+  teams.map((t) => ({ ...t }));
+
+const isSameWord = (a: Word, b: Word) =>
+  a.term === b.term && a.difficulty === b.difficulty;
+
 interface GameState {
   language: Language;
   teams: Team[];
+  lastSavedTeams: Team[];
   selectedDeck: Deck | null;
   customDeck: Deck | null;
   selectedWordCount: number | null;
@@ -69,6 +84,7 @@ interface GameState {
   round: number;
   currentTeamIndex: number;
   words: Word[];
+  guessedTerms: string[];
   unseenWords: Word[];
   guessedWordsThisRound: Word[];
   currentWord: Word | null;
@@ -108,15 +124,21 @@ interface GameState {
   undoLastAction: () => void;
   tick: () => void;
   setIsPaused: (paused: false | 'visibility' | 'manual') => void;
+  hasSavedGame: () => boolean;
+  resumeSavedGame: () => void;
+  pauseAndSaveGame: () => void;
+  restorePreviousTeams: () => void;
   resetSetup: () => void;
   resetGame: () => void;
   setDeckPlayedStatus: (deckId: string, played: boolean) => void;
 }
+
 export const useGameStore = create<GameState>()(
   persist(
     immer((set, get) => ({
       language: (typeof window !== 'undefined' && navigator.language.startsWith('tr')) ? 'tr' : 'en',
       teams: [],
+      lastSavedTeams: [],
       selectedDeck: null,
       customDeck: null,
       selectedWordCount: null,
@@ -126,6 +148,7 @@ export const useGameStore = create<GameState>()(
       round: 1,
       currentTeamIndex: 0,
       words: [],
+      guessedTerms: [],
       unseenWords: [],
       guessedWordsThisRound: [],
       currentWord: null,
@@ -145,7 +168,18 @@ export const useGameStore = create<GameState>()(
       activePlaySeconds: 0,
       totalPasses: 0,
       totalUndos: 0,
-      setLanguage: (lang) => set({ language: lang, setupStep: 'teams', teams: [], selectedDeck: null, customDeck: null, selectedWordCount: null }),
+      setLanguage: (lang) =>
+        set((state) => {
+          if (state.teams.length > 0) {
+            state.lastSavedTeams = cloneTeams(state.teams);
+          }
+          state.language = lang;
+          state.setupStep = 'teams';
+          state.teams = [];
+          state.selectedDeck = null;
+          state.customDeck = null;
+          state.selectedWordCount = null;
+        }),
       setTheme: (theme) => set({ theme }),
       setTranslations: (translations) => set({ translations }),
       setTeamCount: (count, nameParts) => {
@@ -197,18 +231,25 @@ export const useGameStore = create<GameState>()(
       setTurnDuration: (duration) => set({ turnDuration: duration }),
       startGame: (words) => {
         set((state) => {
+          if (state.teams.length > 0) {
+            state.lastSavedTeams = cloneTeams(state.teams);
+          }
           const count = state.selectedWordCount ?? words.length;
           const gameWords = shuffle(words).slice(0, count);
           state.gameStatus = 'get-ready';
           state.words = gameWords;
+          state.guessedTerms = [];
           state.unseenWords = shuffle(gameWords);
           state.guessedWordsThisRound = [];
           state.currentTeamIndex = 0;
           state.round = 1;
           state.bonusTime = null;
           state.teams.forEach(t => t.score = 0);
+          state.currentWord = null;
           state.lastGuessedWord = null;
           state.lastPassedWord = null;
+          state.wordsGuessedThisTurn = [];
+          state.turnEndReason = null;
           state.isPaused = false;
           state.gameId = `ygr-${crypto.randomUUID()}`;
           state.gameStartTime = Date.now();
@@ -232,6 +273,12 @@ export const useGameStore = create<GameState>()(
           state.lastPassedWord = null;
           state.wordsGuessedThisTurn = [];
           state.turnEndReason = null;
+
+          // Safety guard: if a round starts with an empty unseenWords list before round 3 finishes, refill from match words
+          if (state.unseenWords.length === 0 && state.words.length > 0 && state.round <= 3) {
+            state.unseenWords = shuffle(state.words);
+          }
+
           if (state.unseenWords.length > 0) {
             state.currentWord = state.unseenWords.pop()!;
           } else {
@@ -259,20 +306,24 @@ export const useGameStore = create<GameState>()(
         const wasOver = get().gameStatus === 'game-over';
         set((state) => {
           const { teams, round, unseenWords, words, currentTeamIndex } = state;
-          const nextTeamIndex = (currentTeamIndex + 1) % teams.length;
+          const nextTeamIndex = (currentTeamIndex + 1) % Math.max(teams.length, 1);
           state.lastGuessedWord = null;
           state.lastPassedWord = null;
-          if (unseenWords.length === 0) {
-            if (round === 3) {
+
+          if (unseenWords.length === 0 && !state.currentWord) {
+            if (round >= 3) {
               state.gameStatus = 'game-over';
               state.gameEndTime = Date.now();
+              if (state.teams.length > 0) {
+                state.lastSavedTeams = cloneTeams(state.teams);
+              }
               if (state.selectedDeck) {
                 state.playedDeckProgress[state.selectedDeck.id] = 4;
               }
               soundManager.playGameOver();
               return;
             }
-            // If it's a bonus turn, we stay with the same team
+            // Move into the next round (Round 2 or Round 3) with a fresh shuffled deck of the game's words
             if (state.bonusTime === null) {
               state.currentTeamIndex = nextTeamIndex;
             }
@@ -303,11 +354,17 @@ export const useGameStore = create<GameState>()(
       handleCorrect: () => {
         set((state) => {
           if (state.currentWord) {
+            const guessed = state.currentWord;
             const team = state.teams[state.currentTeamIndex];
-            team.score += state.currentWord.difficulty;
-            state.wordsGuessedThisTurn.push(state.currentWord);
-            state.guessedWordsThisRound.push(state.currentWord);
-            state.lastGuessedWord = state.currentWord;
+            if (team) {
+              team.score += guessed.difficulty;
+            }
+            state.wordsGuessedThisTurn.push(guessed);
+            state.guessedWordsThisRound.push(guessed);
+            if (!state.guessedTerms.includes(guessed.term)) {
+              state.guessedTerms.push(guessed.term);
+            }
+            state.lastGuessedWord = guessed;
             state.lastPassedWord = null;
             soundManager.playCorrect();
           }
@@ -348,22 +405,26 @@ export const useGameStore = create<GameState>()(
         set((state) => {
           if (!state.lastGuessedWord && !state.lastPassedWord) return;
           if (state.lastGuessedWord) {
+            const undone = state.lastGuessedWord;
             const team = state.teams[state.currentTeamIndex];
-            team.score -= state.lastGuessedWord.difficulty;
+            if (team) {
+              team.score -= undone.difficulty;
+            }
             state.wordsGuessedThisTurn.pop();
             state.guessedWordsThisRound = state.guessedWordsThisRound.filter(
-              (word) => word.term !== state.lastGuessedWord!.term
+              (word) => !isSameWord(word, undone)
             );
+            state.guessedTerms = state.guessedTerms.filter((term) => term !== undone.term);
             if (state.currentWord) {
               state.unseenWords.push(state.currentWord);
             }
-            state.currentWord = state.lastGuessedWord;
+            state.currentWord = undone;
             state.lastGuessedWord = null;
           } else if (state.lastPassedWord) {
             const wordToRestoreAsCurrent = state.lastPassedWord;
             const wordToReturnToDeck = state.currentWord;
             state.unseenWords = state.unseenWords.filter(
-              (word) => word.term !== wordToRestoreAsCurrent.term
+              (word) => !isSameWord(word, wordToRestoreAsCurrent)
             );
             if (wordToReturnToDeck) {
               state.unseenWords.push(wordToReturnToDeck);
@@ -387,50 +448,116 @@ export const useGameStore = create<GameState>()(
         });
       },
       setIsPaused: (paused) => set({ isPaused: paused }),
+      hasSavedGame: () => {
+        const state = get();
+        const hasTeams = state.teams.length > 0 || state.lastSavedTeams.length > 0;
+        const hasMatchProgress =
+          state.gameStatus === 'get-ready' ||
+          state.gameStatus === 'playing' ||
+          state.gameStatus === 'turn-summary' ||
+          state.words.length > 0 ||
+          state.unseenWords.length > 0 ||
+          state.currentWord !== null;
+        return hasTeams && hasMatchProgress;
+      },
+      resumeSavedGame: () => {
+        set((state) => {
+          if (state.teams.length === 0 && state.lastSavedTeams.length > 0) {
+            state.teams = cloneTeams(state.lastSavedTeams);
+          }
+          if (state.gameStatus === 'playing') {
+            state.isPaused = 'manual';
+          } else if (
+            state.gameStatus !== 'get-ready' &&
+            state.gameStatus !== 'turn-summary'
+          ) {
+            state.gameStatus = 'get-ready';
+            state.isPaused = false;
+          }
+        });
+      },
+      pauseAndSaveGame: () => {
+        set((state) => {
+          if (state.teams.length > 0) {
+            state.lastSavedTeams = cloneTeams(state.teams);
+          }
+          if (state.gameStatus === 'playing') {
+            state.isPaused = 'manual';
+          }
+        });
+      },
+      restorePreviousTeams: () => {
+        set((state) => {
+          if (state.lastSavedTeams.length > 0) {
+            state.teams = cloneTeams(state.lastSavedTeams);
+            if (
+              state.gameStatus === 'get-ready' ||
+              state.gameStatus === 'playing' ||
+              state.gameStatus === 'turn-summary'
+            ) {
+              if (state.gameStatus === 'playing') {
+                state.isPaused = 'manual';
+              }
+            } else if (state.words.length > 0 || state.unseenWords.length > 0 || state.currentWord) {
+              state.gameStatus = 'get-ready';
+              state.isPaused = false;
+            } else {
+              state.setupStep = 'deck';
+            }
+          }
+        });
+      },
       resetSetup: () => {
-        set({
-          teams: [],
-          selectedDeck: null,
-          customDeck: null,
-          gameStatus: 'setup',
-          setupStep: 'teams',
-          selectedWordCount: null,
-          turnDuration: DEFAULT_TURN_DURATION,
-          gameId: null,
-          gameStartTime: null,
-          gameEndTime: null,
-          activePlaySeconds: 0,
-          totalPasses: 0,
-          totalUndos: 0,
+        set((state) => {
+          if (state.teams.length > 0) {
+            state.lastSavedTeams = cloneTeams(state.teams);
+          }
+          state.teams = [];
+          state.selectedDeck = null;
+          state.customDeck = null;
+          state.gameStatus = 'setup';
+          state.setupStep = 'teams';
+          state.selectedWordCount = null;
+          state.turnDuration = DEFAULT_TURN_DURATION;
+          state.gameId = null;
+          state.gameStartTime = null;
+          state.gameEndTime = null;
+          state.activePlaySeconds = 0;
+          state.totalPasses = 0;
+          state.totalUndos = 0;
         });
       },
       resetGame: () => {
-        set({
-          teams: [],
-          selectedDeck: null,
-          customDeck: null,
-          gameStatus: 'setup',
-          setupStep: 'teams',
-          round: 1,
-          currentTeamIndex: 0,
-          words: [],
-          unseenWords: [],
-          guessedWordsThisRound: [],
-          currentWord: null,
-          lastGuessedWord: null,
-          lastPassedWord: null,
-          wordsGuessedThisTurn: [],
-          timeLeft: DEFAULT_TURN_DURATION,
-          turnEndReason: null,
-          bonusTime: null,
-          selectedWordCount: null,
-          turnDuration: DEFAULT_TURN_DURATION,
-          gameId: null,
-          gameStartTime: null,
-          gameEndTime: null,
-          activePlaySeconds: 0,
-          totalPasses: 0,
-          totalUndos: 0,
+        set((state) => {
+          if (state.teams.length > 0) {
+            state.lastSavedTeams = cloneTeams(state.teams);
+          }
+          state.teams = [];
+          state.selectedDeck = null;
+          state.customDeck = null;
+          state.gameStatus = 'setup';
+          state.setupStep = 'teams';
+          state.round = 1;
+          state.currentTeamIndex = 0;
+          state.words = [];
+          state.guessedTerms = [];
+          state.unseenWords = [];
+          state.guessedWordsThisRound = [];
+          state.currentWord = null;
+          state.lastGuessedWord = null;
+          state.lastPassedWord = null;
+          state.wordsGuessedThisTurn = [];
+          state.timeLeft = DEFAULT_TURN_DURATION;
+          state.turnEndReason = null;
+          state.bonusTime = null;
+          state.selectedWordCount = null;
+          state.turnDuration = DEFAULT_TURN_DURATION;
+          state.gameId = null;
+          state.gameStartTime = null;
+          state.gameEndTime = null;
+          state.activePlaySeconds = 0;
+          state.totalPasses = 0;
+          state.totalUndos = 0;
         });
       },
       setDeckPlayedStatus: (deckId, played) => {
@@ -449,6 +576,11 @@ export const useGameStore = create<GameState>()(
       partialize: (state) => {
         const { translations, ...rest } = state;
         return rest;
+      },
+      onRehydrateStorage: () => (state) => {
+        if (state && state.gameStatus === 'playing') {
+          state.isPaused = 'manual';
+        }
       },
     }
   )

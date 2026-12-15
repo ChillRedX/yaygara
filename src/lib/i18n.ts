@@ -4,6 +4,11 @@ export const translationsCache: Record<string, any> = {};
 const SUPPORTED_LANGUAGES = ['en', 'tr'];
 const pendingFetches: Record<string, Promise<any>> = {};
 
+const getBaseUrl = () => {
+  const base = import.meta.env.BASE_URL || '/';
+  return base.endsWith('/') ? base : `${base}/`;
+};
+
 export const fetchTranslations = async (lang: string) => {
   if (translationsCache[lang]) {
     return translationsCache[lang];
@@ -11,10 +16,11 @@ export const fetchTranslations = async (lang: string) => {
   if (pendingFetches[lang]) {
     return pendingFetches[lang];
   }
-  const fetchPromise = fetch(`/locales/${lang}.json`)
+  const localeUrl = `${getBaseUrl()}locales/${lang}.json`;
+  const fetchPromise = fetch(localeUrl)
     .then(async (response) => {
       if (!response.ok) {
-        throw new Error(`Failed to fetch ${lang}.json`);
+        throw new Error(`Failed to fetch ${localeUrl}`);
       }
       const data = await response.json();
       translationsCache[lang] = data;
@@ -62,7 +68,7 @@ export const refreshTranslations = async () => {
     delete pendingFetches[lang];
   });
 
-  // Create a new preloadPromise to allow future calls to preloadTranslations 
+  // Create a new preloadPromise to allow future calls to preloadTranslations
   // to return the new, fresh data.
   preloadPromise = Promise.all(SUPPORTED_LANGUAGES.map(lang => fetchTranslations(lang)));
   return preloadPromise;

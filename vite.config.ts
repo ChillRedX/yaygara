@@ -2,7 +2,14 @@ import { defineConfig } from "vite";
 import path from "path";
 import react from "@vitejs/plugin-react";
 import fs from 'node:fs';
-function localizeHTMLPlugin() {
+
+const getBasePath = () => {
+  const raw = process.env.VITE_BASE_PATH || (process.env.GITHUB_ACTIONS ? '/yaygara/' : '/');
+  if (raw === '/') return '/';
+  return `/${raw.replace(/^\/+|\/+$/g, '')}/`;
+};
+
+function localizeHTMLPlugin(basePath: string) {
   const languages = ['en', 'tr'] as const;
   const baseUrl = 'https://yaygara.mertskaplan.com';
 
@@ -14,10 +21,7 @@ function localizeHTMLPlugin() {
     const seo = localeData.seo || {};
 
     let html = baseHtml;
-    // Replace lang
     html = html.replace('<html lang="en">', `<html lang="${lang}">`);
-
-    // Replace Meta tags
     html = html.replace(
       /<title>[^<]*<\/title>/,
       `<title>${seo.title || 'Yaygara'}</title>`
@@ -34,16 +38,12 @@ function localizeHTMLPlugin() {
       /<meta property="og:description" content="[^"]*">/,
       `<meta property="og:description" content="${seo.description || ''}">`
     );
-
     html = html.replace(
       /"description": "Fun party game based on narration and guessing, played by passing a single device among players."/,
       `"description": "${seo.schemaDescription || ''}"`
     );
-
-    // Remove existing Canonical and Hreflang tags to prevent duplicates
     html = html.replace(/^\s*<link rel="(canonical|alternate)"[^>]*>\r?\n?/gm, '');
 
-    // Add Canonical and Hreflang
     const headEndIndex = html.indexOf('</head>');
     if (headEndIndex !== -1) {
       const seoTags = [
@@ -59,28 +59,20 @@ function localizeHTMLPlugin() {
 
   return {
     name: 'localize-html-ssg',
-    // Handle Dev Server
     transformIndexHtml(html: string, ctx: any) {
       const url = ctx.originalUrl || ctx.url || '';
-
       const langMatch = url.match(/\/(en|tr)(\/|$)/);
       const lang = langMatch ? langMatch[1] : 'en';
-      const localizedHtml = getLocalizedHtml(html, lang);
-      return localizedHtml;
+      return getLocalizedHtml(html, lang);
     },
-    // Handle Build
     async closeBundle() {
       const distPath = path.resolve(__dirname, 'dist');
       const indexPath = path.join(distPath, 'index.html');
-
       if (!fs.existsSync(indexPath)) return;
 
       const baseHtml = fs.readFileSync(indexPath, 'utf-8');
-
       for (const lang of languages) {
         const html = getLocalizedHtml(baseHtml, lang);
-
-        // Create directory and write file
         const langDir = path.join(distPath, lang);
         if (!fs.existsSync(langDir)) {
           fs.mkdirSync(langDir, { recursive: true });
@@ -118,11 +110,9 @@ function generateDecksManifestPlugin() {
     let filesOnDisk = fs.readdirSync(decksDir).filter(f => f.endsWith('.json'));
 
     const updatedManifest: string[] = [];
-    
     for (const item of existingManifest) {
       const filename = getManifestItemFilename(item);
       const index = filesOnDisk.indexOf(filename);
-      
       if (index > -1) {
         filesOnDisk.splice(index, 1);
         updatedManifest.push(filename);
@@ -142,14 +132,13 @@ function generateDecksManifestPlugin() {
     handleHotUpdate({ file, server }: { file: string; server: any }) {
       if (file.includes('/public/decks/') && file.endsWith('.json')) {
         generateManifest();
-        // Notify clients to reload if needed, or just let the manifest change trigger updates
         server.ws.send({ type: 'full-reload' });
       }
     }
   };
 }
 
-function generateAssetsManifestPlugin() {
+function generateAssetsManifestPlugin(basePath: string) {
   return {
     name: 'generate-assets-manifest',
     async closeBundle() {
@@ -170,11 +159,11 @@ function generateAssetsManifestPlugin() {
         return files;
       };
 
+      const prefix = basePath === '/' ? '' : basePath.replace(/\/$/, '');
       const allFiles = getFilesRecursively(distPath);
       const relativeFiles = allFiles
         .map(file => path.relative(distPath, file))
         .filter(file => {
-          // Filter out files we don't want to cache or that are already in CORE_ASSETS
           const excluded = [
             'service-worker.js',
             'assets-manifest.json',
@@ -183,7 +172,7 @@ function generateAssetsManifestPlugin() {
           ];
           return !excluded.includes(file) && !file.endsWith('.map');
         })
-        .map(file => `/${file.replace(/\\/g, '/')}`);
+        .map(file => `${prefix}/${file.replace(/\\/g, '/')}`);
 
       fs.writeFileSync(
         path.join(distPath, 'assets-manifest.json'),
@@ -194,7 +183,7 @@ function generateAssetsManifestPlugin() {
   };
 }
 
-function versionInjectorPlugin() {
+function versionInjectorPlugin(basePath: string) {
   return {
     name: 'version-injector',
     configureServer(server: any) {
@@ -202,7 +191,8 @@ function versionInjectorPlugin() {
       const version = pkg.version;
 
       server.middlewares.use((req: any, res: any, next: any) => {
-        if (req.url === '/service-worker.js') {
+        const cleanUrl = (req.url || '').split('?')[0];
+        if (cleanUrl === `${basePath}service-worker.js` || cleanUrl === '/service-worker.js') {
           const filePath = path.resolve(__dirname, 'public/service-worker.js');
           if (fs.existsSync(filePath)) {
             let content = fs.readFileSync(filePath, 'utf-8');
@@ -212,7 +202,7 @@ function versionInjectorPlugin() {
             return;
           }
         }
-        if (req.url === '/manifest.json') {
+        if (cleanUrl === `${basePath}manifest.json` || cleanUrl === '/manifest.json') {
           const filePath = path.resolve(__dirname, 'public/manifest.json');
           if (fs.existsSync(filePath)) {
             let content = fs.readFileSync(filePath, 'utf-8');
@@ -230,11 +220,11 @@ function versionInjectorPlugin() {
       const version = pkg.version;
       const distPath = path.resolve(__dirname, 'dist');
       const files = ['service-worker.js', 'manifest.json'];
-      
+
       for (const file of files) {
         const publicPath = path.resolve(__dirname, 'public', file);
         const distFilePath = path.resolve(distPath, file);
-        
+
         if (fs.existsSync(publicPath)) {
           let content = fs.readFileSync(publicPath, 'utf-8');
           content = content.replace(/__APP_VERSION__/g, version);
@@ -246,11 +236,19 @@ function versionInjectorPlugin() {
   };
 }
 
-// https://vite.dev/config/
 export default () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'));
+  const basePath = getBasePath();
+
   return defineConfig({
-    plugins: [react(), localizeHTMLPlugin(), generateDecksManifestPlugin(), generateAssetsManifestPlugin(), versionInjectorPlugin()],
+    base: basePath,
+    plugins: [
+      react(),
+      localizeHTMLPlugin(basePath),
+      generateDecksManifestPlugin(),
+      generateAssetsManifestPlugin(basePath),
+      versionInjectorPlugin(basePath),
+    ],
     build: {
       minify: true,
       rollupOptions: {
@@ -270,7 +268,6 @@ export default () => {
         },
       },
     },
-    // Enable source maps in development too
     css: {
       devSourcemap: true,
     },
@@ -284,15 +281,12 @@ export default () => {
       },
     },
     optimizeDeps: {
-      // This is still crucial for reducing the time from when `bun run dev`
-      // is executed to when the server is actually ready.
       include: ["react", "react-dom", "react-router-dom"],
       force: true,
     },
     define: {
       __APP_VERSION__: JSON.stringify(pkg.version),
     },
-    // Clear cache more aggressively
     cacheDir: "node_modules/.vite",
   });
 };

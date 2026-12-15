@@ -32,6 +32,11 @@ const ScoreboardPage = lazy(() => import('@/pages/ScoreboardPage').then(m => ({ 
 
 import { fetchDecksManifest, fetchFullDeck } from '@/lib/decks';
 
+const getBaseUrl = () => {
+  const base = import.meta.env.BASE_URL || '/';
+  return base.endsWith('/') ? base : `${base}/`;
+};
+
 // Preload components and decks in the background for instant navigation and offline support
 const preloadAssets = () => {
   // Wait for initial render and idle time
@@ -53,9 +58,9 @@ const preloadAssets = () => {
           if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
             console.log('Configuring SW and requesting background cache refresh...');
             const telemetryUrl = getTelemetryUrl();
-            navigator.serviceWorker.controller.postMessage({ 
-              type: 'SET_CONFIG', 
-              telemetryUrl: telemetryUrl 
+            navigator.serviceWorker.controller.postMessage({
+              type: 'SET_CONFIG',
+              telemetryUrl: telemetryUrl
             });
             navigator.serviceWorker.controller.postMessage({ type: 'REFRESH_CACHE' });
           }
@@ -127,6 +132,7 @@ const router = createBrowserRouter([
     errorElement: <RouteErrorBoundary />,
   },
 ], {
+  basename: getBaseUrl(),
   future: {
     v7_relativeSplatPath: true,
   },
@@ -150,16 +156,17 @@ createRoot(document.getElementById('root')!).render(
 )
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/service-worker.js').then(registration => {
+    const swUrl = `${getBaseUrl()}service-worker.js`;
+    navigator.serviceWorker.register(swUrl).then(registration => {
       console.log('SW registered: ', registration);
-      
+
       // Ensure the newly registered SW also gets the config
       const sendConfig = () => {
         const sw = registration.active || registration.waiting || registration.installing;
         if (sw) {
-          sw.postMessage({ 
-            type: 'SET_CONFIG', 
-            telemetryUrl: getTelemetryUrl() 
+          sw.postMessage({
+            type: 'SET_CONFIG',
+            telemetryUrl: getTelemetryUrl()
           });
         }
       };
